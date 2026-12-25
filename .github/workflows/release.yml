@@ -1,0 +1,87 @@
+name: Release macOS App
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.1.0)'
+        required: true
+        default: 'v0.1.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show toolchain info
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Run unit tests
+        run: make test
+
+      - name: Build universal AuthWatch.app
+        env:
+          TAG_NAME: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          VERSION="${TAG_NAME#v}"
+
+          swift build -c release --arch arm64 --arch x86_64
+          BIN_PATH="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)/AuthWatch"
+
+          APP=".build/AuthWatch.app"
+          rm -rf "$APP"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          cp Info.plist "$APP/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$APP/Contents/Info.plist"
+          cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+          cp "$BIN_PATH" "$APP/Contents/MacOS/AuthWatch"
+
+          codesign --force --sign - "$APP"
+          codesign --verify --strict "$APP"
+          file "$APP/Contents/MacOS/AuthWatch"
+
+          ASSET="AuthWatch-${TAG_NAME}-macos-universal.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "$ASSET"
+          shasum -a 256 "$ASSET" > "${ASSET}.sha256"
+
+          echo "TAG_NAME=$TAG_NAME" >> "$GITHUB_ENV"
+          echo "ASSET=$ASSET" >> "$GITHUB_ENV"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cat <<'EOF' > release-notes.md
+          ## AuthWatch ${{ env.TAG_NAME }} (macOS 15+ Universal)
+
+          适用于 Apple Silicon 与 Intel Mac（需要 macOS 15 及以上）。
+
+          ### 安装方式
+          1. 下载下方 `${{ env.ASSET }}` 并解压；
+          2. 将 `AuthWatch.app` 拖入 `/Applications` 目录；
+          3. 由于当前使用临时签名（未经过 Apple 公证），首次打开如提示「无法验证开发者」或「已损坏」，请在终端执行一次解除隔离命令后再打开：
+
+          ```sh
+          xattr -dr com.apple.quarantine /Applications/AuthWatch.app
+          open /Applications/AuthWatch.app
+          ```
+          EOF
+
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" "$ASSET" "${ASSET}.sha256" --clobber
+          else
+            gh release create "$TAG_NAME" "$ASSET" "${ASSET}.sha256" \
+              --title "AuthWatch ${TAG_NAME}" \
+              --notes-file release-notes.md
+          fi
