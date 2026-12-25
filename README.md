@@ -141,6 +141,10 @@ AUTHWATCH_LOG_SAMPLE=1 make test
 - 系统安全弹窗的遮挡处理与多显示器场景下的浮窗定位；
 - 仅记录本地公证票据存在性（未联机验证公证），且尚未实现授权通过后的完整执行链路追踪。
 
+## 社区
+
+本项目积极参与并认可 [LINUX DO 社区](https://linux.do/)。
+
 ## License
 
 本项目采用 [MIT License](LICENSE) 开源。
